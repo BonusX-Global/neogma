@@ -56,6 +56,19 @@ const isNeo4jSupportedTypes = (
 };
 
 export class Where {
+  /**
+   * Controls what happens when a where clause value is `undefined`.
+   *
+   * An undefined value can't be turned into a condition, so the condition is
+   * silently dropped -- degenerating queries like `where: { id: undefined }`
+   * from "one node" to "every node of the label" with zero errors. Defaults
+   * to `"throw"` so this class of bug fails loudly. Set to `"warn"` to log
+   * instead, or `"drop"` to keep the legacy silent-drop behavior.
+   */
+  public static undefinedValueBehavior: 'throw' | 'warn' | 'drop' = 'throw';
+  /** Logger used by the `"warn"` behavior. Defaults to `console.warn`. */
+  public static undefinedValueLogger: (message: string) => void = console.warn;
+
   /** where bind params. Ensures that keys of the bind param are unique */
   private bindParam: BindParam;
   /** all the given options, so we can easily combine them into a new statement */
@@ -123,6 +136,11 @@ export class Where {
     const params: WhereParamsByIdentifierI = {};
     for (const rawParam of this.rawParams) {
       for (const [identifier, value] of Object.entries(rawParam)) {
+        if (value === undefined) {
+          Where.handleUndefinedValue(identifier, '*');
+          continue;
+        }
+
         params[identifier] = { ...params[identifier], ...value };
       }
     }
@@ -170,6 +188,28 @@ export class Where {
   }
 
   /**
+   * Handles a where value that is `undefined`, per `Where.undefinedValueBehavior`.
+   * In "warn" and "drop" modes, the caller still drops the condition afterwards
+   * (legacy behavior) -- this only controls whether that drop is reported.
+   */
+  private static handleUndefinedValue(
+    identifier: string,
+    property: string,
+  ): void {
+    const message =
+      `Where clause value for "${identifier}.${property}" is undefined: ` +
+      `the condition would be silently dropped, degenerating to an unfiltered query`;
+
+    if (Where.undefinedValueBehavior === 'throw') {
+      throw new NeogmaConstraintError(message);
+    }
+
+    if (Where.undefinedValueBehavior === 'warn') {
+      Where.undefinedValueLogger(message);
+    }
+  }
+
+  /**
    * Processes a single property value and adds it to identifierPropertyData.
    * Handles null checks, direct values, and operator objects.
    */
@@ -178,6 +218,11 @@ export class Where {
     property: string,
     value: WhereValuesI | undefined,
   ): void => {
+    if (value === undefined) {
+      Where.handleUndefinedValue(identifier, property);
+      return;
+    }
+
     // Direct null value → IS NULL
     if (value === null) {
       this.addNullCheckEntry(identifier, property, 'is');
@@ -196,8 +241,8 @@ export class Where {
     }
 
     // Object with operator symbols - process each operator individually
-    // Note: null already handled above, undefined is falsy, so this handles operator objects
-    if (value && typeof value === 'object') {
+    // Note: null and undefined are already handled above
+    if (typeof value === 'object') {
       for (const { description } of Object.getOwnPropertySymbols(value)) {
         const operator = description as (typeof operators)[number];
         if (!operator || !isOperator[operator]?.(value)) continue;
@@ -210,6 +255,8 @@ export class Where {
 
         if (nullCheckOp) {
           this.addNullCheckEntry(identifier, property, nullCheckOp);
+        } else if (operatorValue === undefined) {
+          Where.handleUndefinedValue(identifier, `${property}.${operator}`);
         } else {
           this.addBindParamDataEntry({
             identifier,

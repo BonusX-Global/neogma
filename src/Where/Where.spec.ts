@@ -1,10 +1,16 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
+import { NeogmaConstraintError } from '../Errors';
 import { typeCheck } from '../ModelFactory/testHelpers';
 import { randomSuffix, trimWhitespace } from '../utils/string';
 import type { WhereValuesI } from '.';
 import { isAnyOperator, isOperator, Op, Where } from '.';
 
 describe('Where', () => {
+  afterEach(() => {
+    Where.undefinedValueBehavior = 'throw';
+    Where.undefinedValueLogger = console.warn;
+  });
+
   describe('contructor', () => {
     it('generates the correct statement and params', () => {
       const expectedValues = {
@@ -359,7 +365,10 @@ describe('Where', () => {
     });
   });
 
-  it('ignores undefined values but treats null as IS NULL', () => {
+  it('ignores undefined values but treats null as IS NULL (drop mode)', () => {
+    // "drop" reproduces the legacy (pre-fix) silent-drop behavior.
+    Where.undefinedValueBehavior = 'drop';
+
     const undefinedIdentifier = 'ui_' + randomSuffix();
     const nullIdentifier = 'ni_' + randomSuffix();
 
@@ -384,6 +393,169 @@ describe('Where', () => {
         .getStatement('text')
         .includes(`identifier.${nullIdentifier} IS NULL`),
     ).toBeTruthy();
+  });
+
+  describe('undefined value handling', () => {
+    describe('default behavior (throw)', () => {
+      it('throws NeogmaConstraintError when a property value is undefined', () => {
+        expect(() => new Where({ n: { id: undefined } })).toThrow(
+          NeogmaConstraintError,
+        );
+      });
+
+      it('throws with a message naming the identifier and property', () => {
+        expect(() => new Where({ n: { id: undefined } })).toThrow(
+          'Where clause value for "n.id" is undefined: the condition would be silently dropped, degenerating to an unfiltered query',
+        );
+      });
+
+      it('throws when an entire identifier value is undefined', () => {
+        expect(
+          () =>
+            new Where({
+              // @ts-expect-error - deliberately violating the type to test the runtime guard
+              n: undefined,
+            }),
+        ).toThrow(NeogmaConstraintError);
+      });
+
+      it('throws when an operator operand is undefined', () => {
+        expect(
+          () =>
+            new Where({
+              n: {
+                // @ts-expect-error - deliberately violating the type to test the runtime guard
+                id: { [Op.in]: undefined },
+              },
+            }),
+        ).toThrow(NeogmaConstraintError);
+      });
+    });
+
+    describe('warn mode', () => {
+      beforeEach(() => {
+        Where.undefinedValueBehavior = 'warn';
+      });
+
+      it('does not throw', () => {
+        expect(() => new Where({ n: { id: undefined } })).not.toThrow();
+      });
+
+      it('calls the configured logger once with the diagnostic message', () => {
+        const logger = jest.fn();
+        Where.undefinedValueLogger = logger;
+
+        new Where({ n: { id: undefined } });
+
+        expect(logger).toHaveBeenCalledTimes(1);
+        expect(logger).toHaveBeenCalledWith(
+          'Where clause value for "n.id" is undefined: the condition would be silently dropped, degenerating to an unfiltered query',
+        );
+      });
+
+      it('drops the condition exactly like legacy behavior', () => {
+        const where = new Where({ n: { a: 1, id: undefined } });
+
+        expect(where.getStatement('text')).toBe('n.a = $a');
+      });
+    });
+
+    describe('drop mode', () => {
+      beforeEach(() => {
+        Where.undefinedValueBehavior = 'drop';
+      });
+
+      it('does not throw', () => {
+        expect(() => new Where({ n: { id: undefined } })).not.toThrow();
+      });
+
+      it('does not call the logger', () => {
+        const logger = jest.fn();
+        Where.undefinedValueLogger = logger;
+
+        new Where({ n: { id: undefined } });
+
+        expect(logger).not.toHaveBeenCalled();
+      });
+
+      it('drops the condition exactly like legacy behavior', () => {
+        const where = new Where({ n: { a: 1, id: undefined } });
+
+        expect(where.getStatement('text')).toBe('n.a = $a');
+      });
+
+      it('drops the whole identifier when its value is undefined', () => {
+        const where = new Where({
+          n: { a: 1 },
+          // @ts-expect-error - deliberately violating the type to test the runtime guard
+          m: undefined,
+        });
+
+        expect(where.getStatement('text')).toBe('n.a = $a');
+      });
+
+      it('drops the operator condition when its operand is undefined', () => {
+        const where = new Where({
+          n: {
+            a: 1,
+            // @ts-expect-error - deliberately violating the type to test the runtime guard
+            id: { [Op.in]: undefined },
+          },
+        });
+
+        expect(where.getStatement('text')).toBe('n.a = $a');
+      });
+    });
+
+    describe('unaffected paths in every mode', () => {
+      for (const behavior of ['throw', 'warn', 'drop'] as const) {
+        describe(`when undefinedValueBehavior is "${behavior}"`, () => {
+          beforeEach(() => {
+            Where.undefinedValueBehavior = behavior;
+          });
+
+          it('still generates IS NULL for a direct null value', () => {
+            const where = new Where({ n: { deleted: null } });
+
+            expect(where.getStatement('text')).toBe('n.deleted IS NULL');
+          });
+
+          it('still generates IS NULL for Op.is with null', () => {
+            const where = new Where({
+              n: { deleted: { [Op.is]: null } },
+            });
+
+            expect(where.getStatement('text')).toBe('n.deleted IS NULL');
+          });
+
+          it('still generates IS NOT NULL for Op.isNot with null', () => {
+            const where = new Where({
+              n: { deleted: { [Op.isNot]: null } },
+            });
+
+            expect(where.getStatement('text')).toBe('n.deleted IS NOT NULL');
+          });
+
+          it('still generates a normal condition for a defined value', () => {
+            const where = new Where({ n: { age: 25 } });
+
+            expect(where.getStatement('text')).toBe('n.age = $age');
+            expect(where.getBindParam().get()).toEqual({ age: 25 });
+          });
+
+          it('behaves identically to a Where with no undefined anywhere', () => {
+            const where = new Where({
+              n: { name: 'John', age: { [Op.gte]: 18 }, deleted: null },
+            });
+
+            const statement = where.getStatement('text');
+            expect(statement).toContain('n.name = $name');
+            expect(statement).toContain('n.age >= $age');
+            expect(statement).toContain('n.deleted IS NULL');
+          });
+        });
+      }
+    });
   });
 
   describe('type safety', () => {
