@@ -475,6 +475,10 @@ export class Where {
    * while non-eq params require a WHERE clause `WHERE n.prop > $val`.
    *
    * @param params - The where parameters to split
+   * @param identifier - The node/relationship identifier this inline `where` belongs to,
+   * used only to name the offending property in the `undefinedValueBehavior` diagnostic.
+   * Defaults to `"(inline-where)"` when the caller has no identifier yet (e.g. before one
+   * is auto-generated for a non-eq clause).
    * @returns Object with eqParams (for bracket syntax) and nonEqParams (for WHERE clause)
    *
    * @example
@@ -485,7 +489,10 @@ export class Where {
    * });
    * ```
    */
-  public static splitByOperator(params: WhereParamsI): {
+  public static splitByOperator(
+    params: WhereParamsI,
+    identifier = '(inline-where)',
+  ): {
     eqParams: WhereParamsI;
     nonEqParams: WhereParamsI;
   } {
@@ -494,6 +501,15 @@ export class Where {
 
     for (const property in params) {
       const value = params[property];
+
+      // An undefined value can't be turned into a condition -- route it through
+      // the same undefinedValueBehavior handler as the instance path (addParams /
+      // processPropertyValue), instead of silently vanishing from both eqParams
+      // and nonEqParams.
+      if (value === undefined) {
+        Where.handleUndefinedValue(identifier, property);
+        continue;
+      }
 
       // Check if value is a direct Neo4j supported type (implicit eq)
       if (isNeo4jSupportedTypes(value)) {
@@ -521,7 +537,18 @@ export class Where {
           // Null checks and non-eq operators go to nonEqParams
           if (Where.resolveNullCheckOperator(operator, operatorValue)) {
             hasNonEqOperator = true;
-          } else if (operator === 'eq') {
+            continue;
+          }
+
+          // An operator operand that is undefined can't be turned into a condition
+          // either -- report it the same way, then ignore this operator (mirrors
+          // processPropertyValue, which drops just this operator in warn/drop mode).
+          if (operatorValue === undefined) {
+            Where.handleUndefinedValue(identifier, `${property}.${operator}`);
+            continue;
+          }
+
+          if (operator === 'eq') {
             hasEqWithValue = true;
           } else {
             hasNonEqOperator = true;

@@ -44,7 +44,10 @@ export const getRelationshipString = (
 
   if (isRelationshipWithWhere(relationship)) {
     // Split where params into eq-only (for bracket syntax) and non-eq (for WHERE clause)
-    const { eqParams, nonEqParams } = Where.splitByOperator(relationship.where);
+    const { eqParams, nonEqParams } = Where.splitByOperator(
+      relationship.where,
+      identifier || name || undefined,
+    );
 
     const hasNonEqParams = Object.keys(nonEqParams).length > 0;
 

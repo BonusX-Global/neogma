@@ -52,7 +52,10 @@ export const getNodeString = (
 
   if (isNodeWithWhere(node)) {
     // Split where params into eq-only (for bracket syntax) and non-eq (for WHERE clause)
-    const { eqParams, nonEqParams } = Where.splitByOperator(node.where);
+    const { eqParams, nonEqParams } = Where.splitByOperator(
+      node.where,
+      node.identifier || label || undefined,
+    );
 
     const hasNonEqParams = Object.keys(nonEqParams).length > 0;
 

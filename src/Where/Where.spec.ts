@@ -2,7 +2,7 @@
 import { NeogmaConstraintError } from '../Errors';
 import { typeCheck } from '../ModelFactory/testHelpers';
 import { randomSuffix, trimWhitespace } from '../utils/string';
-import type { WhereValuesI } from '.';
+import type { WhereParamsI, WhereValuesI } from '.';
 import { isAnyOperator, isOperator, Op, Where } from '.';
 
 describe('Where', () => {
@@ -1470,6 +1470,243 @@ describe('Where', () => {
       expect(eqParams).toEqual({});
       expect(nonEqParams).toEqual({
         status: { [Op.isNot]: null, [Op.ne]: 'banned' },
+      });
+    });
+
+    describe('undefined value handling', () => {
+      describe('default behavior (throw)', () => {
+        it('throws NeogmaConstraintError when a property value is undefined', () => {
+          expect(() =>
+            Where.splitByOperator({
+              id: undefined,
+            }),
+          ).toThrow(NeogmaConstraintError);
+        });
+
+        it('throws with a message naming the default identifier and property', () => {
+          expect(() =>
+            Where.splitByOperator({
+              id: undefined,
+            }),
+          ).toThrow(
+            'Where clause value for "(inline-where).id" is undefined: the condition would be silently dropped, degenerating to an unfiltered query',
+          );
+        });
+
+        it('throws with a message naming the given identifier', () => {
+          expect(() =>
+            Where.splitByOperator(
+              {
+                id: undefined,
+              },
+              'n',
+            ),
+          ).toThrow('Where clause value for "n.id" is undefined');
+        });
+
+        it('throws when an operator operand is undefined', () => {
+          expect(() =>
+            Where.splitByOperator({
+              // @ts-expect-error - deliberately violating the type to test the runtime guard
+              age: { [Op.in]: undefined },
+            }),
+          ).toThrow(NeogmaConstraintError);
+        });
+
+        it('throws with a message naming the property and operator', () => {
+          expect(() =>
+            Where.splitByOperator(
+              {
+                // @ts-expect-error - deliberately violating the type to test the runtime guard
+                age: { [Op.gt]: undefined },
+              },
+              'n',
+            ),
+          ).toThrow('Where clause value for "n.age.gt" is undefined');
+        });
+      });
+
+      describe('warn mode', () => {
+        beforeEach(() => {
+          Where.undefinedValueBehavior = 'warn';
+        });
+
+        it('does not throw for an undefined property value', () => {
+          expect(() =>
+            Where.splitByOperator({
+              id: undefined,
+            }),
+          ).not.toThrow();
+        });
+
+        it('calls the configured logger once and drops the property', () => {
+          const logger = jest.fn();
+          Where.undefinedValueLogger = logger;
+
+          const { eqParams, nonEqParams } = Where.splitByOperator({
+            name: 'John',
+            id: undefined,
+          });
+
+          expect(logger).toHaveBeenCalledTimes(1);
+          expect(eqParams).toEqual({ name: 'John' });
+          expect(nonEqParams).toEqual({});
+        });
+
+        it('does not throw for an undefined operator operand', () => {
+          expect(() =>
+            Where.splitByOperator({
+              // @ts-expect-error - deliberately violating the type to test the runtime guard
+              age: { [Op.in]: undefined },
+            }),
+          ).not.toThrow();
+        });
+
+        it('drops a property whose only operator has an undefined operand', () => {
+          const logger = jest.fn();
+          Where.undefinedValueLogger = logger;
+
+          const { eqParams, nonEqParams } = Where.splitByOperator({
+            // @ts-expect-error - deliberately violating the type to test the runtime guard
+            age: { [Op.in]: undefined },
+          });
+
+          expect(logger).toHaveBeenCalledTimes(1);
+          expect(eqParams).toEqual({});
+          expect(nonEqParams).toEqual({});
+        });
+      });
+
+      describe('drop mode', () => {
+        beforeEach(() => {
+          Where.undefinedValueBehavior = 'drop';
+        });
+
+        it('does not throw and does not call the logger', () => {
+          const logger = jest.fn();
+          Where.undefinedValueLogger = logger;
+
+          expect(() =>
+            Where.splitByOperator({
+              id: undefined,
+            }),
+          ).not.toThrow();
+          expect(logger).not.toHaveBeenCalled();
+        });
+
+        it('drops the property exactly like legacy behavior', () => {
+          const { eqParams, nonEqParams } = Where.splitByOperator({
+            name: 'John',
+            id: undefined,
+          });
+
+          expect(eqParams).toEqual({ name: 'John' });
+          expect(nonEqParams).toEqual({});
+        });
+
+        it('drops a property whose only operator has an undefined operand', () => {
+          const { eqParams, nonEqParams } = Where.splitByOperator({
+            // @ts-expect-error - deliberately violating the type to test the runtime guard
+            age: { [Op.in]: undefined },
+          });
+
+          expect(eqParams).toEqual({});
+          expect(nonEqParams).toEqual({});
+        });
+      });
+
+      describe('unaffected paths in every mode', () => {
+        for (const behavior of ['throw', 'warn', 'drop'] as const) {
+          describe(`when undefinedValueBehavior is "${behavior}"`, () => {
+            beforeEach(() => {
+              Where.undefinedValueBehavior = behavior;
+            });
+
+            it('still puts a direct null in nonEqParams', () => {
+              const { eqParams, nonEqParams } = Where.splitByOperator({
+                deleted: null,
+              });
+
+              expect(eqParams).toEqual({});
+              expect(nonEqParams).toEqual({ deleted: null });
+            });
+
+            it('still splits defined values as before', () => {
+              const { eqParams, nonEqParams } = Where.splitByOperator({
+                name: 'John',
+                age: { [Op.gte]: 18 },
+              });
+
+              expect(eqParams).toEqual({ name: 'John' });
+              expect(nonEqParams).toEqual({ age: { [Op.gte]: 18 } });
+            });
+          });
+        }
+      });
+    });
+
+    describe('end-to-end protection through the inline node/relationship where wiring', () => {
+      // getNodeString.ts / getRelationshipString.ts (QueryBuilder's match/merge inline
+      // where handling, e.g. `findRelationships`/`deleteRelationships`) both call
+      // splitByOperator(where, identifier) and then feed eqParams/nonEqParams into
+      // `new Where({ [identifier]: ... }, bindParam)`. This reproduces that exact wiring
+      // without requiring a live Neo4j connection (which QueryBuilder's own test helpers
+      // need), to prove the previously silently-dropped case now fails loudly by default.
+      const buildInlineWhere = (
+        where: WhereParamsI,
+        identifier: string,
+      ): { eqParams: WhereParamsI; nonEqParams: WhereParamsI } => {
+        const { eqParams, nonEqParams } = Where.splitByOperator(
+          where,
+          identifier,
+        );
+
+        if (Object.keys(eqParams).length > 0) {
+          new Where({ [identifier]: eqParams });
+        }
+        if (Object.keys(nonEqParams).length > 0) {
+          new Where({ [identifier]: nonEqParams });
+        }
+
+        return { eqParams, nonEqParams };
+      };
+
+      it('throws instead of degenerating a relationship-scoped delete into an unfiltered match', () => {
+        // Before this fix: Where.splitByOperator({ id: undefined }) silently produced
+        // { eqParams: {}, nonEqParams: {} }, so the node pattern lost its filter entirely
+        // -- e.g. deleteRelationships({ where: { target: { id: undefined } } }) would
+        // match and delete every relationship to every node of that label.
+        expect(() => buildInlineWhere({ id: undefined }, 'target')).toThrow(
+          NeogmaConstraintError,
+        );
+        expect(() => buildInlineWhere({ id: undefined }, 'target')).toThrow(
+          'Where clause value for "target.id" is undefined',
+        );
+      });
+
+      it('still builds the correct params for a fully-defined inline where', () => {
+        const { eqParams, nonEqParams } = buildInlineWhere(
+          { name: 'John', age: { [Op.gte]: 18 } },
+          'n',
+        );
+
+        expect(eqParams).toEqual({ name: 'John' });
+        expect(nonEqParams).toEqual({ age: { [Op.gte]: 18 } });
+      });
+
+      it('drops only the undefined key in warn mode, keeping the rest of the filter', () => {
+        Where.undefinedValueBehavior = 'warn';
+        const logger = jest.fn();
+        Where.undefinedValueLogger = logger;
+
+        const { eqParams, nonEqParams } = buildInlineWhere(
+          { id: undefined, status: 'active' },
+          'n',
+        );
+
+        expect(logger).toHaveBeenCalledTimes(1);
+        expect(eqParams).toEqual({ status: 'active' });
+        expect(nonEqParams).toEqual({});
       });
     });
   });
