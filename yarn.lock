@@ -675,6 +675,33 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@bonusx-global/neogma@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "@bonusx-global/neogma@workspace:."
+  dependencies:
+    "@types/clone": "npm:^2.1.4"
+    "@types/jest": "npm:^30.0.0"
+    "@types/node": "npm:^20.0.0"
+    "@types/revalidator": "npm:^0.3.12"
+    "@typescript-eslint/eslint-plugin": "npm:^8.53.1"
+    "@typescript-eslint/parser": "npm:^8.53.1"
+    clone: "npm:^2.1.2"
+    dotenv: "npm:^17.2.3"
+    eslint: "npm:^9.39.2"
+    eslint-config-prettier: "npm:^10.1.8"
+    eslint-plugin-prettier: "npm:^5.5.5"
+    eslint-plugin-simple-import-sort: "npm:^12.1.1"
+    eslint-plugin-unused-imports: "npm:^4.3.0"
+    jest: "npm:^30.2.0"
+    neo4j-driver: "npm:^6.0.1"
+    prettier: "npm:^3.8.1"
+    revalidator: "npm:^0.3.1"
+    rimraf: "npm:^6.1.2"
+    ts-jest: "npm:^29.4.6"
+    typescript: "npm:^5.9.3"
+  languageName: unknown
+  linkType: soft
+
 "@emnapi/core@npm:^1.4.3":
   version: 1.5.0
   resolution: "@emnapi/core@npm:1.5.0"
@@ -4110,33 +4137,6 @@ __metadata:
   checksum: 10c0/d03e6c6fc3207f49a827daa66b92a7e66577eabdee5a8f285d475a77d4d8973414645b74114c6d5281d30e25fd25f596fd0ae835288092482af83f25692a5710
   languageName: node
   linkType: hard
-
-"neogma@workspace:.":
-  version: 0.0.0-use.local
-  resolution: "neogma@workspace:."
-  dependencies:
-    "@types/clone": "npm:^2.1.4"
-    "@types/jest": "npm:^30.0.0"
-    "@types/node": "npm:^20.0.0"
-    "@types/revalidator": "npm:^0.3.12"
-    "@typescript-eslint/eslint-plugin": "npm:^8.53.1"
-    "@typescript-eslint/parser": "npm:^8.53.1"
-    clone: "npm:^2.1.2"
-    dotenv: "npm:^17.2.3"
-    eslint: "npm:^9.39.2"
-    eslint-config-prettier: "npm:^10.1.8"
-    eslint-plugin-prettier: "npm:^5.5.5"
-    eslint-plugin-simple-import-sort: "npm:^12.1.1"
-    eslint-plugin-unused-imports: "npm:^4.3.0"
-    jest: "npm:^30.2.0"
-    neo4j-driver: "npm:^6.0.1"
-    prettier: "npm:^3.8.1"
-    revalidator: "npm:^0.3.1"
-    rimraf: "npm:^6.1.2"
-    ts-jest: "npm:^29.4.6"
-    typescript: "npm:^5.9.3"
-  languageName: unknown
-  linkType: soft
 
 "node-gyp@npm:latest":
   version: 12.1.0

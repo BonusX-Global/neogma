@@ -1,6 +1,6 @@
 {
-  "name": "neogma",
-  "version": "1.16.1",
+  "name": "@bonusx-global/neogma",
+  "version": "1.16.1-bx.1",
   "description": "Object-Graph-Mapping neo4j framework, Fully-typed with TypeScript, for easy and flexible node and relationship creation",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -58,7 +58,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/themetalfleece/neogma.git"
+    "url": "git+https://github.com/BonusX-Global/neogma.git"
   },
   "keywords": [
     "neo4j",
@@ -71,5 +71,8 @@
     "url": "https://github.com/themetalfleece/neogma/issues"
   },
   "homepage": "https://github.com/themetalfleece/neogma#readme",
-  "packageManager": "yarn@4.12.0+sha512.f45ab632439a67f8bc759bf32ead036a1f413287b9042726b7cc4818b7b49e14e9423ba49b18f9e06ea4941c1ad062385b1d8760a8d5091a1a31e5f6219afca8"
+  "packageManager": "yarn@4.12.0+sha512.f45ab632439a67f8bc759bf32ead036a1f413287b9042726b7cc4818b7b49e14e9423ba49b18f9e06ea4941c1ad062385b1d8760a8d5091a1a31e5f6219afca8",
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  }
 }
