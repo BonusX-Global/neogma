@@ -1,0 +1,154 @@
+import type { Driver } from 'neo4j-driver';
+import { error, Neo4jError } from 'neo4j-driver';
+
+import { QueryBuilder } from '../../QueryBuilder';
+import { QueryRunner } from '../QueryRunner';
+import type { ReadRetryOptions, Runnable } from '../QueryRunner.types';
+import { isReadStatement } from './isReadStatement';
+
+const READ_STATEMENT = 'MATCH (n:User) RETURN n';
+const WRITE_STATEMENT = 'MATCH (n:User) SET n.name = $name RETURN n';
+const FAST_RETRY: ReadRetryOptions = {
+  maxRetryTimeMs: 200,
+  initialRetryDelayMs: 1,
+};
+
+const connectionError = () =>
+  new Neo4jError(
+    'Failed to connect to server',
+    error.SESSION_EXPIRED,
+    '50N42',
+    'connection error',
+  );
+
+const setup = (readRetry?: ReadRetryOptions) => {
+  const run = jest.fn();
+  const close = jest.fn().mockResolvedValue(undefined);
+  const session = jest.fn(() => ({ run, close }));
+  const queryRunner = new QueryRunner({
+    driver: { session } as unknown as Driver,
+    readRetry,
+  });
+  return { queryRunner, run, close, session };
+};
+
+describe('readRetry', () => {
+  it('retries a read in a new session after a retryable error', async () => {
+    const { queryRunner, run, close, session } = setup(FAST_RETRY);
+    const result = { records: [] };
+    run.mockRejectedValueOnce(connectionError()).mockResolvedValueOnce(result);
+
+    await expect(queryRunner.run(READ_STATEMENT)).resolves.toBe(result);
+    expect(session).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries a read started by a QueryBuilder', async () => {
+    const { queryRunner, run } = setup(FAST_RETRY);
+    const result = { records: [] };
+    run.mockRejectedValueOnce(connectionError()).mockResolvedValueOnce(result);
+
+    await expect(
+      new QueryBuilder().raw(READ_STATEMENT).run(queryRunner),
+    ).resolves.toBe(result);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('runs a write only once', async () => {
+    const { queryRunner, run } = setup(FAST_RETRY);
+    const failure = connectionError();
+    run.mockRejectedValue(failure);
+
+    await expect(queryRunner.run(WRITE_STATEMENT)).rejects.toBe(failure);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not retry when readRetry is not set', async () => {
+    const { queryRunner, run } = setup();
+    const failure = connectionError();
+    run.mockRejectedValue(failure);
+
+    await expect(queryRunner.run(READ_STATEMENT)).rejects.toBe(failure);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not retry inside an existing session', async () => {
+    const { queryRunner, session } = setup(FAST_RETRY);
+    const failure = connectionError();
+    const existingRun = jest.fn().mockRejectedValue(failure);
+    const existing = { run: existingRun } as unknown as Runnable;
+
+    await expect(queryRunner.run(READ_STATEMENT, {}, existing)).rejects.toBe(
+      failure,
+    );
+    expect(existingRun).toHaveBeenCalledTimes(1);
+    expect(session).not.toHaveBeenCalled();
+  });
+
+  it('does not retry an error that is not retryable', async () => {
+    const { queryRunner, run } = setup(FAST_RETRY);
+    const failure = new Error('syntax error');
+    run.mockRejectedValue(failure);
+
+    await expect(queryRunner.run(READ_STATEMENT)).rejects.toBe(failure);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('throws the last error when the time limit is reached', async () => {
+    const { queryRunner, run } = setup({
+      maxRetryTimeMs: 30,
+      initialRetryDelayMs: 5,
+    });
+    const failure = connectionError();
+    run.mockRejectedValue(failure);
+
+    await expect(queryRunner.run(READ_STATEMENT)).rejects.toBe(failure);
+    expect(run.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it.each([NaN, 0, -1])(
+    'does not retry when maxRetryTimeMs is %p',
+    async (maxRetryTimeMs) => {
+      const { queryRunner, run } = setup({ maxRetryTimeMs });
+      run.mockRejectedValue(connectionError());
+
+      await expect(queryRunner.run(READ_STATEMENT)).rejects.toThrow();
+      expect(run).toHaveBeenCalledTimes(1);
+    },
+  );
+});
+
+describe('isReadStatement', () => {
+  it.each([
+    'MATCH (n) RETURN n',
+    '  match (n) where n.deletedAt IS NULL return n',
+    'OPTIONAL MATCH (n) RETURN n',
+    'UNWIND $ids AS id MATCH (n { id: id }) RETURN n',
+    'MATCH (n) CALL { WITH n MATCH (n)--(m) RETURN m } RETURN n, m',
+    'MATCH (n) CALL (n) { MATCH (n)--(m) RETURN m } RETURN n, m',
+    'RETURN 1',
+  ])('accepts %s', (statement) => {
+    expect(isReadStatement(statement)).toBe(true);
+  });
+
+  it.each([
+    'CREATE (n) RETURN n',
+    'MERGE (n { id: 1 }) RETURN n',
+    'MATCH (n) SET n.a = 1',
+    'MATCH (n) WHERE n.a = 1SET n.b = 2',
+    'MATCH (n) set n.a = 1',
+    'MATCH (n)\nDETACH DELETE n',
+    'MATCH (n) REMOVE n.a',
+    'MATCH (n) INSERT (m)',
+    'MATCH (n) FOREACH (x IN [1] | SET n.a = x)',
+    'MATCH (n) CALL { WITH n CREATE (m) } RETURN n',
+    'CALL db.labels()',
+    'MATCH (n) CALL apoc.create.node([], {}) YIELD node RETURN node',
+    'MATCH (n) \\u0053ET n.a = 1',
+    'DROP INDEX my_index',
+    'SHOW DATABASES',
+    '',
+  ])('rejects %s', (statement) => {
+    expect(isReadStatement(statement)).toBe(false);
+  });
+});
