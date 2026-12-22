@@ -13,10 +13,10 @@ const FAST_RETRY: ReadRetryOptions = {
   initialRetryDelayMs: 1,
 };
 
-const connectionError = () =>
+const connectionError = (code: string = error.SESSION_EXPIRED) =>
   new Neo4jError(
     'Failed to connect to server',
-    error.SESSION_EXPIRED,
+    code,
     '50N42',
     'connection error',
   );
@@ -96,8 +96,8 @@ describe('readRetry', () => {
 
   it('throws the last error when the time limit is reached', async () => {
     const { queryRunner, run } = setup({
-      maxRetryTimeMs: 30,
-      initialRetryDelayMs: 5,
+      maxRetryTimeMs: 400,
+      initialRetryDelayMs: 50,
     });
     const failure = connectionError();
     run.mockRejectedValue(failure);
@@ -116,6 +116,49 @@ describe('readRetry', () => {
       expect(run).toHaveBeenCalledTimes(1);
     },
   );
+});
+
+describe('readRetry limits', () => {
+  it.each([0, -100])(
+    'waits between attempts when initialRetryDelayMs is %p',
+    async (initialRetryDelayMs) => {
+      const { queryRunner, run } = setup({
+        maxRetryTimeMs: 200,
+        initialRetryDelayMs,
+      });
+      const failure = connectionError();
+      run.mockRejectedValue(failure);
+      const giveUp = setTimeout(() => run.mockResolvedValue('gave up'), 1000);
+
+      await expect(queryRunner.run(READ_STATEMENT)).rejects.toBe(failure);
+      clearTimeout(giveUp);
+      expect(run.mock.calls.length).toBeLessThan(10);
+    },
+  );
+
+  it.each([
+    error.SERVICE_UNAVAILABLE,
+    'Neo.TransientError.General.DatabaseUnavailable',
+  ])('retries a read after %s', async (code) => {
+    const { queryRunner, run } = setup(FAST_RETRY);
+    run.mockRejectedValueOnce(connectionError(code)).mockResolvedValueOnce({});
+
+    await queryRunner.run(READ_STATEMENT);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    'Neo.TransientError.General.MemoryPoolOutOfMemoryError',
+    'Neo.TransientError.Transaction.DeadlockDetected',
+    'Neo.ClientError.Security.AuthorizationExpired',
+  ])('does not retry a read after %s', async (code) => {
+    const { queryRunner, run } = setup(FAST_RETRY);
+    const failure = connectionError(code);
+    run.mockRejectedValue(failure);
+
+    await expect(queryRunner.run(READ_STATEMENT)).rejects.toBe(failure);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('isReadStatement', () => {
