@@ -49,6 +49,16 @@ export type Neo4jSupportedProperties = Record<
 /** can run queries, is either a Session or a Transaction */
 export type Runnable = Session | Transaction;
 
+// ============ Retry Types ============
+
+/** options for running a read query again when the connection to the database fails */
+export interface ReadRetryOptions {
+  /** no new attempt starts after this time, in milliseconds. Defaults to 30000 */
+  maxRetryTimeMs?: number;
+  /** delay before the first retry, in milliseconds. It doubles after each retry, up to 5000. Defaults to 500 */
+  initialRetryDelayMs?: number;
+}
+
 // ============ Update Operation Types ============
 
 /** symbols for update operations */

@@ -16,7 +16,29 @@ const queryRunner = new QueryRunner({
     sessionParams: {
         database: 'myDb'
     },
+    /* --> (optional) retries read queries after a connection error. See below */
+    readRetry: {},
 });
 ```
+
+## Retrying read queries
+When a Neo4j server closes its connections (e.g. because the leader of the cluster changes), the running queries fail. When `readRetry` is set, a failed read query runs again in a new session. It can also be set in the options of the `Neogma` constructor.
+```js
+const neogma = new Neogma(
+    { url, username, password },
+    {
+        readRetry: {
+            /* --> (optional) no new attempt starts after this time. Defaults to 30000 */
+            maxRetryTimeMs: 30000,
+            /* --> (optional) delay before the first retry. It doubles after each retry, up to 5000. Defaults to 500 */
+            initialRetryDelayMs: 500,
+        },
+    },
+);
+```
+A query is retried only if all of the following are true:
+- The driver marks the error as retryable.
+- The query is clearly a read. Queries with a write clause or a procedure call are never retried, because the database may have already saved the data.
+- The query is not part of an existing session or transaction.
 
 > :ToCPrevNext

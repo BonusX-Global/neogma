@@ -5,6 +5,7 @@ export type {
   Neo4jSingleTypes,
   Neo4jSupportedProperties,
   Neo4jSupportedTypes,
+  ReadRetryOptions,
   Runnable,
   UpdateSupportedProperties,
   UpdateTypes,

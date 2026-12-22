@@ -7,6 +7,7 @@ import type { DeleteParams } from './delete';
 import { deleteNodes } from './delete';
 import type {
   CreateRelationshipParamsI,
+  ReadRetryOptions,
   Runnable,
   UpdateSupportedProperties,
 } from './QueryRunner.types';
@@ -38,6 +39,8 @@ export class QueryRunner {
   private logger:
     | null
     | ((...val: Array<string | boolean | AnyObject | number>) => any);
+  /** retries read queries which are not part of an existing session or transaction */
+  private readRetry?: ReadRetryOptions;
   /** maps a session object to a uuid, for logging purposes */
   private sessionIdentifiers = new WeakMap<Runnable, string>([]);
 
@@ -48,15 +51,18 @@ export class QueryRunner {
    * @param params.driver - The Neo4j driver instance
    * @param params.logger - Optional logging function for queries
    * @param params.sessionParams - Default session configuration for queries
+   * @param params.readRetry - When set, read queries are retried after a connection error
    */
   constructor(params: {
     driver: QueryRunner['driver'];
     logger?: QueryRunner['logger'];
     sessionParams?: SessionConfig;
+    readRetry?: ReadRetryOptions;
   }) {
     this.driver = params.driver;
     this.logger = params?.logger || null;
     this.sessionParams = params.sessionParams;
+    this.readRetry = params.readRetry;
   }
 
   /**
@@ -118,6 +124,7 @@ export class QueryRunner {
       sessionParams: this.sessionParams,
       logger: this.logger,
       sessionIdentifiers: this.sessionIdentifiers,
+      readRetry: this.readRetry,
     });
   }
 
