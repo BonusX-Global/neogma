@@ -53,9 +53,9 @@ export type Runnable = Session | Transaction;
 
 /** options for running a read query again when the connection to the database fails */
 export interface ReadRetryOptions {
-  /** no new attempt starts after this time, in milliseconds. Defaults to 30000 */
+  /** no new attempt starts after this time, in milliseconds. There is no retry if it is shorter than the first delay. Defaults to 30000 */
   maxRetryTimeMs?: number;
-  /** delay before the first retry, in milliseconds. It doubles after each retry, up to 5000. Defaults to 500 */
+  /** delay before the first retry, in milliseconds. It is at least 50, and doubles after each retry up to 5000, plus or minus 20%. Defaults to 500 */
   initialRetryDelayMs?: number;
 }
 

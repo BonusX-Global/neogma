@@ -28,16 +28,16 @@ const neogma = new Neogma(
     { url, username, password },
     {
         readRetry: {
-            /* --> (optional) no new attempt starts after this time. Defaults to 30000 */
+            /* --> (optional) no new attempt starts after this time. There is no retry if it is shorter than the first delay. Defaults to 30000 */
             maxRetryTimeMs: 30000,
-            /* --> (optional) delay before the first retry. It doubles after each retry, up to 5000. Defaults to 500 */
+            /* --> (optional) delay before the first retry. It is at least 50, and doubles after each retry up to 5000, plus or minus 20%. Defaults to 500 */
             initialRetryDelayMs: 500,
         },
     },
 );
 ```
 A query is retried only if all of the following are true:
-- The driver marks the error as retryable.
+- The database cannot be reached (`ServiceUnavailable`, `SessionExpired` or `DatabaseUnavailable`). Other errors, such as running out of memory, are not retried.
 - The query is clearly a read. Queries with a write clause or a procedure call are never retried, because the database may have already saved the data.
 - The query is not part of an existing session or transaction.
 

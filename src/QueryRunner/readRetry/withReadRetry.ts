@@ -1,11 +1,21 @@
-import { isRetryableError } from 'neo4j-driver';
+import { error, Neo4jError } from 'neo4j-driver';
 
 import type { ReadRetryOptions } from '../QueryRunner.types';
 
 const DEFAULT_MAX_RETRY_TIME_MS = 30_000;
 const DEFAULT_INITIAL_RETRY_DELAY_MS = 500;
+const MIN_RETRY_DELAY_MS = 50;
 const MAX_RETRY_DELAY_MS = 5_000;
 const JITTER_FACTOR = 0.2;
+
+const CONNECTION_ERROR_CODES: readonly string[] = [
+  error.SERVICE_UNAVAILABLE,
+  error.SESSION_EXPIRED,
+  'Neo.TransientError.General.DatabaseUnavailable',
+];
+
+const isConnectionError = (err: unknown): boolean =>
+  err instanceof Neo4jError && CONNECTION_ERROR_CODES.includes(err.code);
 
 const getDelay = (initialDelay: number, retries: number): number => {
   const delay = Math.min(initialDelay * 2 ** retries, MAX_RETRY_DELAY_MS);
@@ -13,7 +23,7 @@ const getDelay = (initialDelay: number, retries: number): number => {
 };
 
 /**
- * Runs the callback again, with an increasing delay, while it fails with an error which the driver marks as retryable.
+ * Runs the callback again, with an increasing delay, while it fails because the database cannot be reached.
  * Throws the last error when the next attempt would start after the maximum retry time.
  */
 export const withReadRetry = async <T>(
@@ -21,8 +31,10 @@ export const withReadRetry = async <T>(
   options: ReadRetryOptions,
 ): Promise<T> => {
   const maxRetryTime = options.maxRetryTimeMs ?? DEFAULT_MAX_RETRY_TIME_MS;
-  const initialDelay =
-    options.initialRetryDelayMs ?? DEFAULT_INITIAL_RETRY_DELAY_MS;
+  const initialDelay = Math.max(
+    options.initialRetryDelayMs ?? DEFAULT_INITIAL_RETRY_DELAY_MS,
+    MIN_RETRY_DELAY_MS,
+  );
   const startedAt = Date.now();
 
   for (let retries = 0; ; retries++) {
@@ -31,7 +43,7 @@ export const withReadRetry = async <T>(
     } catch (err) {
       const delay = getDelay(initialDelay, retries);
       const isWithinTimeLimit = Date.now() - startedAt + delay <= maxRetryTime;
-      if (!isRetryableError(err) || !isWithinTimeLimit) {
+      if (!isConnectionError(err) || !isWithinTimeLimit) {
         throw err;
       }
       await new Promise((resolve) => setTimeout(resolve, delay));
