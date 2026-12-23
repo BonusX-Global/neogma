@@ -1,3 +1,4 @@
+import { setMaxListeners } from 'events';
 import type { Driver, QueryResult, SessionConfig } from 'neo4j-driver';
 
 import type { CreateParams } from './create';
@@ -63,6 +64,10 @@ export class QueryRunner {
     this.logger = params?.logger || null;
     this.sessionParams = params.sessionParams;
     this.readRetry = params.readRetry;
+    if (this.readRetry?.signal) {
+      // each pending retry adds a listener, and an outage can leave many of them waiting
+      setMaxListeners(0, this.readRetry.signal);
+    }
   }
 
   /**

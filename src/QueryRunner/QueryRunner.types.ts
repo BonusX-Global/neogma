@@ -57,6 +57,8 @@ export interface ReadRetryOptions {
   maxRetryTimeMs?: number;
   /** delay before the first retry, in milliseconds. It is at least 50, and doubles after each retry up to 5000, plus or minus 20%. Defaults to 500 */
   initialRetryDelayMs?: number;
+  /** when aborted, pending retries stop and throw the connection error. Abort it before closing the driver */
+  signal?: AbortSignal;
 }
 
 // ============ Update Operation Types ============

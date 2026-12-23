@@ -1,4 +1,5 @@
-import { error, Neo4jError } from 'neo4j-driver';
+import { error } from 'neo4j-driver';
+import { setTimeout as wait } from 'timers/promises';
 
 import type { ReadRetryOptions } from '../QueryRunner.types';
 
@@ -8,14 +9,20 @@ const MIN_RETRY_DELAY_MS = 50;
 const MAX_RETRY_DELAY_MS = 5_000;
 const JITTER_FACTOR = 0.2;
 
-const CONNECTION_ERROR_CODES: readonly string[] = [
+const CONNECTION_ERROR_CODES: readonly unknown[] = [
   error.SERVICE_UNAVAILABLE,
   error.SESSION_EXPIRED,
   'Neo.TransientError.General.DatabaseUnavailable',
 ];
 
+/** Checks only the code: `instanceof` fails when the application has its own copy of the driver. */
 const isConnectionError = (err: unknown): boolean =>
-  err instanceof Neo4jError && CONNECTION_ERROR_CODES.includes(err.code);
+  CONNECTION_ERROR_CODES.includes((err as { code?: unknown } | null)?.code);
+
+const getOptionOrDefault = (
+  value: number | undefined,
+  defaultValue: number,
+): number => (value == null || Number.isNaN(value) ? defaultValue : value);
 
 const getDelay = (initialDelay: number, retries: number): number => {
   const delay = Math.min(initialDelay * 2 ** retries, MAX_RETRY_DELAY_MS);
@@ -24,15 +31,22 @@ const getDelay = (initialDelay: number, retries: number): number => {
 
 /**
  * Runs the callback again, with an increasing delay, while it fails because the database cannot be reached.
- * Throws the last error when the next attempt would start after the maximum retry time.
+ * Throws the last error when the next attempt would start after the maximum retry time,
+ * or when the signal is aborted.
  */
 export const withReadRetry = async <T>(
   callback: () => Promise<T>,
   options: ReadRetryOptions,
 ): Promise<T> => {
-  const maxRetryTime = options.maxRetryTimeMs ?? DEFAULT_MAX_RETRY_TIME_MS;
+  const maxRetryTime = getOptionOrDefault(
+    options.maxRetryTimeMs,
+    DEFAULT_MAX_RETRY_TIME_MS,
+  );
   const initialDelay = Math.max(
-    options.initialRetryDelayMs ?? DEFAULT_INITIAL_RETRY_DELAY_MS,
+    getOptionOrDefault(
+      options.initialRetryDelayMs,
+      DEFAULT_INITIAL_RETRY_DELAY_MS,
+    ),
     MIN_RETRY_DELAY_MS,
   );
   const startedAt = Date.now();
@@ -46,7 +60,9 @@ export const withReadRetry = async <T>(
       if (!isConnectionError(err) || !isWithinTimeLimit) {
         throw err;
       }
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      await wait(delay, undefined, { signal: options.signal }).catch(() => {
+        throw err;
+      });
     }
   }
 };
