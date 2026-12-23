@@ -1,3 +1,4 @@
+import events from 'events';
 import type { Driver } from 'neo4j-driver';
 import { error, Neo4jError } from 'neo4j-driver';
 
@@ -106,7 +107,7 @@ describe('readRetry', () => {
     expect(run.mock.calls.length).toBeGreaterThan(1);
   });
 
-  it.each([NaN, 0, -1])(
+  it.each([0, -1])(
     'does not retry when maxRetryTimeMs is %p',
     async (maxRetryTimeMs) => {
       const { queryRunner, run } = setup({ maxRetryTimeMs });
@@ -154,6 +155,90 @@ describe('readRetry limits', () => {
   ])('does not retry a read after %s', async (code) => {
     const { queryRunner, run } = setup(FAST_RETRY);
     const failure = connectionError(code);
+    run.mockRejectedValue(failure);
+
+    await expect(queryRunner.run(READ_STATEMENT)).rejects.toBe(failure);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('readRetry with an error from another copy of the driver', () => {
+  it.each([
+    error.SESSION_EXPIRED,
+    error.SERVICE_UNAVAILABLE,
+    'Neo.TransientError.General.DatabaseUnavailable',
+  ])('retries a read after %s', async (code) => {
+    const { queryRunner, run } = setup(FAST_RETRY);
+    const failure = Object.assign(new Error('Failed to connect'), { code });
+    run.mockRejectedValueOnce(failure).mockResolvedValueOnce({});
+
+    await queryRunner.run(READ_STATEMENT);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([undefined, null, 'SessionExpired'])(
+    'does not retry when the thrown value is %p',
+    async (failure) => {
+      const { queryRunner, run } = setup(FAST_RETRY);
+      run.mockRejectedValue(failure);
+
+      await expect(queryRunner.run(READ_STATEMENT)).rejects.toBe(failure);
+      expect(run).toHaveBeenCalledTimes(1);
+    },
+  );
+});
+
+describe('readRetry with NaN options', () => {
+  it.each<ReadRetryOptions>([
+    { initialRetryDelayMs: NaN },
+    { initialRetryDelayMs: 1, maxRetryTimeMs: NaN },
+  ])('uses the default instead of NaN in %p', async (options) => {
+    const { queryRunner, run } = setup(options);
+    run.mockRejectedValueOnce(connectionError()).mockResolvedValueOnce({});
+
+    await queryRunner.run(READ_STATEMENT);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('readRetry signal', () => {
+  type EventsModule = { setMaxListeners: (...args: unknown[]) => void };
+  const LONG_DELAY: ReadRetryOptions = { initialRetryDelayMs: 3000 };
+
+  it('stops a pending retry and throws the connection error', async () => {
+    const controller = new AbortController();
+    const { queryRunner, run } = setup({
+      ...LONG_DELAY,
+      signal: controller.signal,
+    });
+    const failure = connectionError();
+    run.mockRejectedValue(failure);
+    setTimeout(() => controller.abort(), 20);
+    const startedAt = Date.now();
+
+    await expect(queryRunner.run(READ_STATEMENT)).rejects.toBe(failure);
+    expect(Date.now() - startedAt).toBeLessThan(1000);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets any number of pending retries listen to the signal', () => {
+    const { signal } = new AbortController();
+    const setMaxListeners = jest.spyOn(
+      events as EventsModule,
+      'setMaxListeners',
+    );
+
+    setup({ ...FAST_RETRY, signal });
+    expect(setMaxListeners).toHaveBeenCalledWith(0, signal);
+    setMaxListeners.mockRestore();
+  });
+
+  it('does not retry when the signal is already aborted', async () => {
+    const { queryRunner, run } = setup({
+      ...FAST_RETRY,
+      signal: AbortSignal.abort(),
+    });
+    const failure = connectionError();
     run.mockRejectedValue(failure);
 
     await expect(queryRunner.run(READ_STATEMENT)).rejects.toBe(failure);
