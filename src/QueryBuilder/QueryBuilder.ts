@@ -4,7 +4,6 @@ import { BindParam } from '../BindParam';
 import { NeogmaConstraintError, NeogmaError } from '../Errors';
 import type { Runnable } from '../QueryRunner';
 import { QueryRunner } from '../QueryRunner';
-import { getRunnable } from '../Sessions';
 import { trimWhitespace } from '../utils/string';
 import { getCallString } from './call';
 import { getCreateOrMergeString } from './createOrMerge';
@@ -273,17 +272,10 @@ export class QueryBuilder {
         ? queryRunnerOrRunnable
         : existingSession;
 
-    return getRunnable(
+    return queryRunner.run(
+      this.getStatement(),
+      this.getBindParam().get(),
       sessionToGet,
-      async (session) => {
-        return queryRunner.run(
-          this.getStatement(),
-          this.getBindParam().get(),
-          session,
-        );
-      },
-      queryRunner.getDriver(),
-      queryRunner.sessionParams,
     );
   }
 

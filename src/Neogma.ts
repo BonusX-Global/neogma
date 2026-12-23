@@ -4,7 +4,7 @@ import * as neo4j_driver from 'neo4j-driver';
 import { NeogmaConnectivityError } from './Errors/NeogmaConnectivityError';
 import type { NeogmaModel } from './ModelFactory';
 import { QueryBuilder } from './QueryBuilder';
-import type { Runnable } from './QueryRunner';
+import type { ReadRetryOptions, Runnable } from './QueryRunner';
 import { QueryRunner } from './QueryRunner';
 import { getRunnable, getSession, getTransaction } from './Sessions/Sessions';
 import {
@@ -25,6 +25,8 @@ interface ConnectParamsI {
 interface ConnectOptionsI extends Config {
   /** whether to log the statements and parameters to the console */
   logger?: QueryRunner['logger'];
+  /** when set, read queries which are not part of an existing session or transaction are retried after a connection error */
+  readRetry?: ReadRetryOptions;
 }
 
 /**
@@ -82,6 +84,7 @@ export class Neogma {
       sessionParams: {
         database: this.database,
       },
+      readRetry: options?.readRetry,
     });
 
     QueryBuilder.queryRunner = this.queryRunner;
